@@ -3,7 +3,9 @@
 // The cookie is read from the window's own browser session. Nothing is read from the
 // user's regular Chrome or Edge profile.
 using System;
+using System.IO;
 using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
 static class BrowserLogin
@@ -13,6 +15,9 @@ static class BrowserLogin
     {
         string cookie = null;
         Exception error = null;
+        // A new, empty browser profile for each login. Otherwise the window reuses the last
+        // account's cookie and closes at once, saving the old account again.
+        string profile = Path.Combine(Path.GetTempPath(), "rbx-login-" + Guid.NewGuid().ToString("N"));
 
         var form = new Form
         {
@@ -61,7 +66,8 @@ static class BrowserLogin
         {
             try
             {
-                await web.EnsureCoreWebView2Async();
+                var environment = await CoreWebView2Environment.CreateAsync(null, profile);
+                await web.EnsureCoreWebView2Async(environment);
                 web.CoreWebView2.Navigate("https://www.roblox.com/login");
                 timer.Start();
             }
@@ -75,6 +81,7 @@ static class BrowserLogin
         Application.EnableVisualStyles();
         Application.Run(form);
         timer.Dispose();
+        try { Directory.Delete(profile, true); } catch (Exception) { /* Locked by the browser; Windows cleans up the temp folder later. */ }
 
         if (error != null) throw new InvalidOperationException("Could not open the login window: " + error.Message, error);
         return cookie;
