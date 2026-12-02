@@ -47,6 +47,8 @@ pub struct Settings {
     /// Quick flag presets, added to the typed client flags.
     /// Names of the fast flags turned on, separated by commas.
     pub enabled_flags: String,
+    /// After launching, arrange the Roblox windows in a grid so they don't overlap.
+    pub arrange_windows: bool,
 }
 
 impl Default for Settings {
@@ -62,6 +64,7 @@ impl Default for Settings {
             cpu_limit_percent: 0,
             dark_mode: true,
             enabled_flags: String::new(),
+            arrange_windows: false,
         }
     }
 }
@@ -185,6 +188,7 @@ pub fn parse_settings(text: &str) -> Settings {
             "fps_cap" => settings.fps_cap = value.trim().parse().unwrap_or(0),
             "graphics_level" => settings.graphics_level = value.trim().parse().unwrap_or(0),
             "cpu_share_on_launch" => settings.cpu_share_on_launch = value.trim() == "true",
+            "arrange_windows" => settings.arrange_windows = value.trim() == "true",
             "cpu_priority_normal" => settings.cpu_priority_normal = value.trim() == "true",
             "ram_limit_mb" => settings.ram_limit_mb = value.trim().parse().unwrap_or(0),
             "cpu_limit_percent" => settings.cpu_limit_percent = value.trim().parse().unwrap_or(0),
@@ -204,7 +208,7 @@ pub fn parse_settings(text: &str) -> Settings {
 
 pub fn format_settings(settings: &Settings) -> String {
     format!(
-        "multi_instance={}\nfps_cap={}\nlaunch_delay_ms={}\ngraphics_level={}\ncpu_share_on_launch={}\ncpu_priority_normal={}\nram_limit_mb={}\ncpu_limit_percent={}\ndark_mode={}\nenabled_flags={}\n",
+        "multi_instance={}\nfps_cap={}\nlaunch_delay_ms={}\ngraphics_level={}\ncpu_share_on_launch={}\ncpu_priority_normal={}\nram_limit_mb={}\ncpu_limit_percent={}\ndark_mode={}\nenabled_flags={}\narrange_windows={}\n",
         settings.multi_instance,
         settings.fps_cap,
         settings.launch_delay_ms,
@@ -214,7 +218,8 @@ pub fn format_settings(settings: &Settings) -> String {
         settings.ram_limit_mb,
         settings.cpu_limit_percent,
         settings.dark_mode,
-        settings.enabled_flags
+        settings.enabled_flags,
+        settings.arrange_windows,
     )
 }
 
@@ -375,6 +380,7 @@ mod tests {
             cpu_limit_percent: 40,
             dark_mode: false,
             enabled_flags: "FIntRenderShadowIntensity,FFlagDebugSkyGray".to_string(),
+            arrange_windows: true,
         };
         assert_eq!(parse_settings(&format_settings(&settings)), settings);
     }

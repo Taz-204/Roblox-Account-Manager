@@ -22,7 +22,17 @@ mod imp {
     const QUOTA_LIMITS_HARDWS_MAX_ENABLE: u32 = 0x4;
     const QUOTA_LIMITS_HARDWS_MAX_DISABLE: u32 = 0x8;
 
-    // Declared directly, because this version of the windows crate doesn't expose it.
+    // Declared directly, because this version of the windows crate doesn't expose them.
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn SystemParametersInfoW(
+            uiaction: u32,
+            uiparam: u32,
+            pvparam: *mut RECT,
+            fwinini: u32,
+        ) -> BOOL;
+    }
+
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn SetProcessWorkingSetSizeEx(
@@ -46,7 +56,8 @@ mod imp {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GW_OWNER, GetClientRect, GetWindow, GetWindowRect, GetWindowThreadProcessId,
-        IsWindowVisible, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
+        IsWindowVisible, SW_MINIMIZE, SW_RESTORE, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
+        ShowWindow,
     };
 
     const ROBLOX_EXE: &str = "RobloxPlayerBeta.exe";
@@ -158,6 +169,51 @@ mod imp {
             }
         }
         Ok(sizes)
+    }
+
+    /// Lays out every Roblox window in a grid across the screen's work area (not under the taskbar).
+    /// Returns how many windows were placed.
+    pub fn arrange_grid() -> Result<usize, String> {
+        let windows = roblox_windows()?;
+        let count = windows.len();
+        if count == 0 {
+            return Ok(0);
+        }
+        // SPI_GETWORKAREA = 0x30: the screen minus the taskbar.
+        let mut area = RECT::default();
+        if !unsafe { SystemParametersInfoW(0x30, 0, &mut area, 0) }.as_bool() {
+            return Err("Could not read the screen size.".into());
+        }
+        let columns = (count as f64).sqrt().ceil() as i32;
+        let rows = (count as i32 + columns - 1) / columns;
+        let cell_w = (area.right - area.left) / columns;
+        let cell_h = (area.bottom - area.top) / rows;
+        for (i, (_, hwnd)) in windows.iter().enumerate() {
+            let i = i as i32;
+            let (col, row) = (i % columns, i / columns);
+            let _ = unsafe {
+                SetWindowPos(
+                    *hwnd,
+                    None,
+                    area.left + col * cell_w,
+                    area.top + row * cell_h,
+                    cell_w,
+                    cell_h,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                )
+            };
+        }
+        Ok(count)
+    }
+
+    /// Shows (restores) or hides (minimizes) every Roblox window. Returns how many were changed.
+    pub fn set_windows_shown(show: bool) -> Result<usize, String> {
+        let windows = roblox_windows()?;
+        let command = if show { SW_RESTORE } else { SW_MINIMIZE };
+        for (_, hwnd) in &windows {
+            let _ = unsafe { ShowWindow(*hwnd, command) };
+        }
+        Ok(windows.len())
     }
 
     /// Sets the priority of every running Roblox process (Normal, or Below Normal). Returns how many changed.
@@ -378,6 +434,14 @@ mod imp {
         Err(ONLY_WINDOWS.into())
     }
 
+    pub fn arrange_grid() -> Result<usize, String> {
+        Err(ONLY_WINDOWS.into())
+    }
+
+    pub fn set_windows_shown(_show: bool) -> Result<usize, String> {
+        Err(ONLY_WINDOWS.into())
+    }
+
     pub fn set_priority(_normal: bool) -> Result<usize, String> {
         Err(ONLY_WINDOWS.into())
     }
@@ -422,6 +486,6 @@ pub struct ProcSample {
 
 #[allow(unused_imports)]
 pub use imp::{
-    cores, kill_process, limit_cpu, limit_ram, resize_windows, roblox_process_ids, sample,
-    set_priority, spread_across_cores,
+    arrange_grid, cores, kill_process, limit_cpu, limit_ram, resize_windows, roblox_process_ids,
+    sample, set_priority, set_windows_shown, spread_across_cores,
 };

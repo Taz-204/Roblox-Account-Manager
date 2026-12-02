@@ -63,6 +63,9 @@ enum Action {
     ApplyTheme,
     ApplyHomeCap,
     ApplyHomeCpuCap,
+    ArrangeWindows,
+    ShowAllWindows,
+    HideAllWindows,
     RemoveHomeCpuCap,
     SetFlag(String, bool),
     RemoveHomeCap,
@@ -605,6 +608,17 @@ impl App {
             }
         });
         ui.horizontal(|ui| {
+            if ui.button("Arrange windows").clicked() {
+                actions.push(Action::ArrangeWindows);
+            }
+            if ui.button("Show all").clicked() {
+                actions.push(Action::ShowAllWindows);
+            }
+            if ui.button("Hide all").clicked() {
+                actions.push(Action::HideAllWindows);
+            }
+        });
+        ui.horizontal(|ui| {
             ui.label("CPU cap for selected clients (%):");
             ui.add(egui::TextEdit::singleline(&mut self.home_cpu_text).desired_width(70.0));
             let count = self.home_selected.len();
@@ -680,6 +694,30 @@ impl App {
             }
         };
         self.set_caps(Some(mb));
+    }
+
+    /// Lays out all running Roblox windows in a grid.
+    fn arrange_windows(&mut self) {
+        match winapi::arrange_grid() {
+            Ok(0) => self.status = "No running Roblox windows to arrange.".into(),
+            Ok(n) => self.status = format!("Arranged {n} Roblox window(s) in a grid."),
+            Err(e) => self.status = format!("Could not arrange windows: {e}"),
+        }
+    }
+
+    /// Shows (restores) or hides (minimizes) all running Roblox windows.
+    fn show_hide_windows(&mut self, show: bool) {
+        match winapi::set_windows_shown(show) {
+            Ok(0) => self.status = "No running Roblox windows.".into(),
+            Ok(n) => {
+                self.status = if show {
+                    format!("Showed {n} Roblox window(s).")
+                } else {
+                    format!("Hid {n} Roblox window(s). They are minimized to the taskbar.")
+                }
+            }
+            Err(e) => self.status = format!("Could not change the windows: {e}"),
+        }
     }
 
     /// Caps the CPU of every selected client at the percent typed on the Home tab.
@@ -1022,6 +1060,7 @@ impl App {
         let count = targets.len();
         let cpu_share = self.settings.cpu_share_on_launch;
         let cpu_normal = self.settings.cpu_priority_normal;
+        let arrange = self.settings.arrange_windows;
 
         // Roblox runs only one client unless the multi-instance lock is held, so a second client
         // closes right away. Turn the lock on when several accounts start together.
@@ -1113,11 +1152,16 @@ impl App {
             }
             let _ = tx.send(message);
 
-            if cpu_share && launched > 0 {
+            if (cpu_share || arrange) && launched > 0 {
                 // Roblox needs a moment to open its windows before they can be adjusted.
                 thread::sleep(Duration::from_secs(20));
-                let _ = winapi::set_priority(cpu_normal);
-                let _ = winapi::spread_across_cores();
+                if cpu_share {
+                    let _ = winapi::set_priority(cpu_normal);
+                    let _ = winapi::spread_across_cores();
+                }
+                if arrange {
+                    let _ = winapi::arrange_grid();
+                }
             }
         });
 
@@ -1391,6 +1435,15 @@ impl App {
             actions.push(Action::ApplyLimits);
         }
         ui.separator();
+        if ui
+            .checkbox(
+                &mut self.settings.arrange_windows,
+                "Arrange Roblox windows in a grid after launch",
+            )
+            .changed()
+        {
+            actions.push(Action::ApplyTheme);
+        }
         ui.label("CPU sharing: after each launch, set the priority of Roblox windows and spread them across cores. Applies about 20 seconds after launch.");
         if ui
             .checkbox(
@@ -1613,6 +1666,9 @@ impl eframe::App for App {
                 Action::ApplyTheme => self.persist_settings(),
                 Action::ApplyHomeCap => self.apply_home_cap(),
                 Action::ApplyHomeCpuCap => self.apply_home_cpu_cap(),
+                Action::ArrangeWindows => self.arrange_windows(),
+                Action::ShowAllWindows => self.show_hide_windows(true),
+                Action::HideAllWindows => self.show_hide_windows(false),
                 Action::RemoveHomeCpuCap => self.set_cpu_caps(None),
                 Action::SetFlag(name, on) => {
                     self.set_flag(&name, on);
