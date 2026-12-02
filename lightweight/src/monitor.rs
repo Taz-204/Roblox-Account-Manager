@@ -34,6 +34,8 @@ pub struct Monitor {
     pub limits: Arc<Mutex<Limits>>,
     /// RAM caps chosen for specific clients, in MB. They override the global RAM limit.
     pub ram_overrides: Arc<Mutex<HashMap<u32, u32>>>,
+    /// CPU caps chosen for specific clients, in percent. They override the global CPU limit.
+    pub cpu_overrides: Arc<Mutex<HashMap<u32, u32>>>,
     pub procs: Arc<Mutex<Vec<ProcInfo>>>,
 }
 
@@ -43,12 +45,14 @@ impl Monitor {
         let monitor = Monitor {
             limits: Arc::new(Mutex::new(limits)),
             ram_overrides: Arc::new(Mutex::new(HashMap::new())),
+            cpu_overrides: Arc::new(Mutex::new(HashMap::new())),
             procs: Arc::new(Mutex::new(Vec::new())),
         };
         let shared_limits = monitor.limits.clone();
         let overrides = monitor.ram_overrides.clone();
+        let cpu_overrides = monitor.cpu_overrides.clone();
         let procs = monitor.procs.clone();
-        thread::spawn(move || run(shared_limits, overrides, procs));
+        thread::spawn(move || run(shared_limits, overrides, cpu_overrides, procs));
         monitor
     }
 }
@@ -65,6 +69,7 @@ struct Known {
 fn run(
     limits: Arc<Mutex<Limits>>,
     overrides: Arc<Mutex<HashMap<u32, u32>>>,
+    cpu_overrides: Arc<Mutex<HashMap<u32, u32>>>,
     procs: Arc<Mutex<Vec<ProcInfo>>>,
 ) {
     let cores = winapi::cores().max(1) as f32;
@@ -73,12 +78,17 @@ fn run(
     loop {
         let current = limits.lock().map(|l| *l).unwrap_or_default();
         let caps: HashMap<u32, u32> = overrides.lock().map(|m| m.clone()).unwrap_or_default();
+        let cpu_caps: HashMap<u32, u32> =
+            cpu_overrides.lock().map(|m| m.clone()).unwrap_or_default();
         let pids = winapi::roblox_process_ids();
         let now = Instant::now();
 
         // Forget clients that have closed, so a new one with the same ID starts fresh.
         known.retain(|pid, _| pids.contains(pid));
         if let Ok(mut m) = overrides.lock() {
+            m.retain(|pid, _| pids.contains(pid));
+        }
+        if let Ok(mut m) = cpu_overrides.lock() {
             m.retain(|pid, _| pids.contains(pid));
         }
 
@@ -93,13 +103,15 @@ fn run(
 
             // A cap chosen for this client wins over the global RAM limit.
             let ram_target = caps.get(&pid).copied().unwrap_or(current.ram_mb);
-            let cpu_target = current.cpu_percent;
+            // A CPU cap chosen for this client wins over the global CPU limit.
+            let cpu_target = cpu_caps.get(&pid).copied().unwrap_or(current.cpu_percent);
             if entry.applied != Some((ram_target, cpu_target)) {
-                // A RAM value of 0 removes the cap. A CPU job can't be removed, so a CPU cap stays once set.
+                // A RAM value of 0 removes the cap. A CPU job can't be removed: setting a new CPU value
+                // adds a nested job, and 100% means no effective limit.
                 let ram_ok = winapi::limit_ram(pid, ram_target).is_ok();
                 entry.ram_limited = ram_target > 0 && ram_ok;
-                if cpu_target > 0 && !entry.cpu_limited {
-                    entry.cpu_limited = winapi::limit_cpu(pid, cpu_target).is_ok();
+                if cpu_target > 0 && winapi::limit_cpu(pid, cpu_target).is_ok() {
+                    entry.cpu_limited = true;
                 }
                 entry.applied = Some((ram_target, cpu_target));
             }

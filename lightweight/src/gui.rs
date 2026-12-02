@@ -62,6 +62,8 @@ enum Action {
     KillClients(Vec<u32>),
     ApplyTheme,
     ApplyHomeCap,
+    ApplyHomeCpuCap,
+    RemoveHomeCpuCap,
     SetFlag(String, bool),
     RemoveHomeCap,
     LowerPriority,
@@ -109,6 +111,7 @@ pub struct App {
     cpu_text: String,
     home_selected: BTreeSet<u32>,
     home_cap_text: String,
+    home_cpu_text: String,
     /// The flags text last written to the client, so an unchanged set isn't written again.
     flags_applied: Arc<Mutex<Option<String>>>,
 }
@@ -168,6 +171,7 @@ impl App {
             cpu_text,
             home_selected: BTreeSet::new(),
             home_cap_text: "512".to_string(),
+            home_cpu_text: "50".to_string(),
             flags_applied: Arc::new(Mutex::new(None)),
         };
 
@@ -600,6 +604,23 @@ impl App {
                 actions.push(Action::RemoveHomeCap);
             }
         });
+        ui.horizontal(|ui| {
+            ui.label("CPU cap for selected clients (%):");
+            ui.add(egui::TextEdit::singleline(&mut self.home_cpu_text).desired_width(70.0));
+            let count = self.home_selected.len();
+            if ui
+                .add_enabled(count > 0, egui::Button::new("Apply CPU cap"))
+                .clicked()
+            {
+                actions.push(Action::ApplyHomeCpuCap);
+            }
+            if ui
+                .add_enabled(count > 0, egui::Button::new("Remove CPU cap"))
+                .clicked()
+            {
+                actions.push(Action::RemoveHomeCpuCap);
+            }
+        });
         ui.separator();
 
         if procs.is_empty() {
@@ -659,6 +680,43 @@ impl App {
             }
         };
         self.set_caps(Some(mb));
+    }
+
+    /// Caps the CPU of every selected client at the percent typed on the Home tab.
+    fn apply_home_cpu_cap(&mut self) {
+        let percent = match self.home_cpu_text.trim().parse::<u32>() {
+            Ok(p) if (1..=100).contains(&p) => p,
+            _ => {
+                self.status = "CPU cap must be a whole number from 1 to 100.".into();
+                return;
+            }
+        };
+        self.set_cpu_caps(Some(percent));
+    }
+
+    /// Sets (Some) or removes (None) the CPU cap on every selected client.
+    /// Windows can't remove a CPU job, so removing sets the cap to 100%, which is no real limit.
+    fn set_cpu_caps(&mut self, percent: Option<u32>) {
+        let pids: Vec<u32> = self.home_selected.iter().copied().collect();
+        if pids.is_empty() {
+            self.status = "Select clients on the Home tab first.".into();
+            return;
+        }
+        if let Ok(mut caps) = self.monitor.cpu_overrides.lock() {
+            for pid in &pids {
+                caps.insert(*pid, percent.unwrap_or(100));
+            }
+        }
+        self.status = match percent {
+            Some(p) => format!(
+                "Capped {} client(s) at {p}% CPU. The cap takes effect within a second.",
+                pids.len()
+            ),
+            None => format!(
+                "Removed the CPU cap from {} client(s). A CPU cap can't be fully lifted, so it is now 100% (no limit).",
+                pids.len()
+            ),
+        };
     }
 
     /// Sets (Some) or removes (None) the RAM cap on every selected client.
@@ -1554,6 +1612,8 @@ impl eframe::App for App {
                 Action::KillClients(pids) => self.kill_clients(&pids),
                 Action::ApplyTheme => self.persist_settings(),
                 Action::ApplyHomeCap => self.apply_home_cap(),
+                Action::ApplyHomeCpuCap => self.apply_home_cpu_cap(),
+                Action::RemoveHomeCpuCap => self.set_cpu_caps(None),
                 Action::SetFlag(name, on) => {
                     self.set_flag(&name, on);
                     self.persist_settings();
