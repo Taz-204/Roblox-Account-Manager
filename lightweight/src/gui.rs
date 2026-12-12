@@ -92,6 +92,7 @@ pub struct App {
     new_cookie: String,
     place_id: String,
     job_id: String,
+    join_link: String,
     preset_name: String,
     preset_place: String,
     fps_text: String,
@@ -153,6 +154,7 @@ impl App {
             new_cookie: String::new(),
             place_id: String::new(),
             job_id: String::new(),
+            join_link: String::new(),
             preset_name: String::new(),
             preset_place: String::new(),
             fps_text: settings.fps_cap.to_string(),
@@ -1047,8 +1049,11 @@ impl App {
         }
         let skipped = self.selected.len() - targets.len();
 
+        let join_link = self.join_link.trim().to_string();
         let place_id = match self.place_id.trim().parse::<u64>() {
             Ok(id) => id,
+            // A join link supplies the place itself, so the Place ID can be left blank.
+            Err(_) if !join_link.is_empty() => 0,
             Err(_) => {
                 self.status = "Place ID must be a number.".into();
                 return;
@@ -1111,7 +1116,7 @@ impl App {
                 if i > 0 && !delay.is_zero() {
                     thread::sleep(delay);
                 }
-                match helper::launch_fast(&helper_path, &blob, place_id, &job_id) {
+                match helper::launch_fast(&helper_path, &blob, place_id, &job_id, &join_link) {
                     Ok(pid) => {
                         launched += 1;
                         if pid > 0 {
@@ -1305,6 +1310,10 @@ impl App {
         ui.add(
             egui::TextEdit::singleline(&mut self.job_id)
                 .hint_text("Job ID (optional, joins that exact server)"),
+        );
+        ui.add(
+            egui::TextEdit::singleline(&mut self.join_link)
+                .hint_text("Join link (optional, e.g. https://www.roblox.com/share?code=...)"),
         );
         let label = if self.selected.len() > 1 {
             format!("Launch {} selected accounts", self.selected.len())

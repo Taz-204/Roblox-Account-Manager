@@ -137,7 +137,7 @@ static class Program
     }
 
     // Keeps running and launches clients on request, one per line on stdin:
-    //   placeId<TAB>jobId<TAB>encryptedCookie
+    //   placeId<TAB>jobId<TAB>encryptedCookie<TAB>shareLink (shareLink is optional and replaces placeId)
     // Each reply is one line: {"ok":true,"pid":N} or {"ok":false,"error":"..."}.
     // Staying alive means .NET starts once, and HTTPS connections to Roblox are reused.
     static int Serve()
@@ -154,7 +154,8 @@ static class Program
                 if (!long.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out placeId))
                     throw new InvalidOperationException("place id must be a number");
                 string jobId = parts[1].Length > 0 ? parts[1] : null;
-                int pid = RobloxLauncher.Launch(RobloxLauncher.Unprotect(parts[2]), placeId, jobId);
+                string shareLink = parts.Length > 3 && parts[3].Length > 0 ? parts[3] : null;
+                int pid = RobloxLauncher.Launch(RobloxLauncher.Unprotect(parts[2]), placeId, jobId, shareLink);
                 reply = "{\"ok\":true,\"pid\":" + pid + "}";
             }
             catch (Exception e)

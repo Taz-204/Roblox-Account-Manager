@@ -219,8 +219,18 @@ impl Server {
 
 /// Same as `launch`, but reuses one helper process across launches, so .NET starts only once.
 /// The app uses this; the command line uses `launch`.
-pub fn launch_fast(helper: &Path, blob: &str, place_id: u64, job_id: &str) -> Result<u32, String> {
-    let line = format!("{place_id}\t{}\t{blob}\n", job_id.trim());
+pub fn launch_fast(
+    helper: &Path,
+    blob: &str,
+    place_id: u64,
+    job_id: &str,
+    share_link: &str,
+) -> Result<u32, String> {
+    let line = format!(
+        "{place_id}\t{}\t{blob}\t{}\n",
+        job_id.trim(),
+        share_link.trim()
+    );
     let mut slot = SERVER.lock().unwrap_or_else(|e| e.into_inner());
     for attempt in 0..2 {
         if slot.is_none() {

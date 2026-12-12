@@ -6,12 +6,14 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
+using System.Text.RegularExpressions;
 using System.Web;
 using System.Web.Script.Serialization;
 
@@ -128,20 +130,63 @@ static class RobloxLauncher
         }
     }
 
+    // Follows a roblox.com share/join link one step (Roblox answers with a redirect to the game page).
+    // Returns the place ID and, for a private server, its access code (null for a public game).
+    static void ResolveShareLink(string cookie, string shareLink, out long placeId, out string accessCode)
+    {
+        Uri start;
+        if (!Uri.TryCreate(shareLink, UriKind.Absolute, out start)
+            || !(start.Host == "www.roblox.com" || start.Host == "roblox.com"))
+            throw new InvalidOperationException("The join link must be a roblox.com link.");
+
+        HttpWebResponse response = Send("GET", start.AbsoluteUri, cookie, null);
+        using (response)
+        {
+            string location = response.Headers["Location"];
+            int code = (int)response.StatusCode;
+            if (code / 100 != 3 || string.IsNullOrEmpty(location))
+                throw new InvalidOperationException("Roblox did not send the join link to a game (HTTP " + code + "). Check the link, and that the account can join that game.");
+
+            Uri target = new Uri(start, location);
+            Match match = Regex.Match(target.AbsolutePath, @"/games/(\d+)");
+            long id;
+            if (!match.Success || !long.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out id))
+                throw new InvalidOperationException("The join link did not point to a game.");
+            placeId = id;
+            accessCode = HttpUtility.ParseQueryString(target.Query)["privateServerLinkCode"];
+        }
+    }
+
     // Starts the game for the account. An empty jobId joins any server; a job ID joins that server.
     public static int Launch(string cookie, long placeId, string jobId)
     {
+        return Launch(cookie, placeId, jobId, null);
+    }
+
+    // Like Launch, but when shareLink is given (a roblox.com share or join link), the place and
+    // any private server code come from the link, and placeId is ignored.
+    public static int Launch(string cookie, long placeId, string jobId, string shareLink)
+    {
         string csrf = GetCsrfToken(cookie);
         string ticket = GetTicket(cookie, csrf);
+
+        string accessCode = null;
+        if (!string.IsNullOrEmpty(shareLink))
+        {
+            ResolveShareLink(cookie, shareLink, out placeId, out accessCode);
+        }
 
         Random random = new Random();
         string browserTrackerId = random.Next(100000, 175000).ToString() + random.Next(100000, 900000).ToString();
         long launchTime = (long)Math.Floor((DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalSeconds * 1000);
 
-        bool hasJob = !string.IsNullOrEmpty(jobId);
-        string placeLauncher = "https://assetgame.roblox.com/game/PlaceLauncher.ashx?request=RequestGame" + (hasJob ? "Job" : "")
+        bool privateServer = accessCode != null;
+        bool hasJob = !string.IsNullOrEmpty(jobId) && !privateServer;
+        string request = privateServer ? "RequestPrivateGame" : (hasJob ? "RequestGameJob" : "RequestGame");
+        string placeLauncher = "https://assetgame.roblox.com/game/PlaceLauncher.ashx?request=" + request
             + "&browserTrackerId=" + browserTrackerId
             + "&placeId=" + placeId
+            + (privateServer ? "&accessCode=" + HttpUtility.UrlEncode(accessCode) : "")
             + (hasJob ? "&gameId=" + HttpUtility.UrlEncode(jobId) : "")
             + "&isPlayTogetherGame=false";
 
