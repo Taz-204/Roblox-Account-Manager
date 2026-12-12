@@ -5,6 +5,7 @@
 //   3. Start RobloxPlayerBeta.exe with the ticket (or open the roblox-player: link as a fallback).
 using System;
 using System.Collections.Generic;
+using System.Collections.Specialized;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -130,8 +131,9 @@ static class RobloxLauncher
         }
     }
 
-    // Follows a roblox.com share/join link one step (Roblox answers with a redirect to the game page).
-    // Returns the place ID and, for a private server, its access code (null for a public game).
+    // Follows a roblox.com share/join link (Roblox redirects it, sometimes more than once)
+    // until it reaches a game. Returns the place ID and, for a private server, its access code
+    // (null for a public game).
     static void ResolveShareLink(string cookie, string shareLink, out long placeId, out string accessCode)
     {
         Uri start;
@@ -139,22 +141,43 @@ static class RobloxLauncher
             || !(start.Host == "www.roblox.com" || start.Host == "roblox.com"))
             throw new InvalidOperationException("The join link must be a roblox.com link.");
 
-        HttpWebResponse response = Send("GET", start.AbsoluteUri, cookie, null);
-        using (response)
+        Uri current = start;
+        string lastSeen = start.Host + start.AbsolutePath;
+        for (int hop = 0; hop < 6; hop++)
         {
-            string location = response.Headers["Location"];
-            int code = (int)response.StatusCode;
-            if (code / 100 != 3 || string.IsNullOrEmpty(location))
-                throw new InvalidOperationException("Roblox did not send the join link to a game (HTTP " + code + "). Check the link, and that the account can join that game.");
+            HttpWebResponse response = Send("GET", current.AbsoluteUri, cookie, null);
+            using (response)
+            {
+                int code = (int)response.StatusCode;
+                string location = response.Headers["Location"];
+                if (code / 100 != 3 || string.IsNullOrEmpty(location))
+                {
+                    if (code == 200 && TryReadGame(current, out placeId, out accessCode)) return;
+                    throw new InvalidOperationException("The join link did not lead to a game (HTTP " + code + " at " + lastSeen + ").");
+                }
 
-            Uri target = new Uri(start, location);
-            Match match = Regex.Match(target.AbsolutePath, @"/games/(\d+)");
-            long id;
-            if (!match.Success || !long.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out id))
-                throw new InvalidOperationException("The join link did not point to a game.");
-            placeId = id;
-            accessCode = HttpUtility.ParseQueryString(target.Query)["privateServerLinkCode"];
+                current = new Uri(current, location);
+                lastSeen = current.Host + current.AbsolutePath;
+                if (TryReadGame(current, out placeId, out accessCode)) return;
+            }
         }
+        throw new InvalidOperationException("The join link did not point to a game. Last address Roblox sent: " + lastSeen);
+    }
+
+    // Reads a game from an address: /games/<id>, or a placeId query value. Also reads a private server code.
+    static bool TryReadGame(Uri address, out long placeId, out string accessCode)
+    {
+        placeId = 0;
+        accessCode = null;
+        NameValueCollection query = HttpUtility.ParseQueryString(address.Query);
+        Match match = Regex.Match(address.AbsolutePath, @"/games/(\d+)");
+        string digits = match.Success ? match.Groups[1].Value : query["placeId"];
+        long id;
+        if (string.IsNullOrEmpty(digits) || !long.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out id))
+            return false;
+        placeId = id;
+        accessCode = query["privateServerLinkCode"] ?? query["accessCode"];
+        return true;
     }
 
     // Starts the game for the account. An empty jobId joins any server; a job ID joins that server.
