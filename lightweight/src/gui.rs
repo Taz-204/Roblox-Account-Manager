@@ -1060,6 +1060,12 @@ impl App {
             }
         };
         let job_id = self.job_id.trim().to_string();
+        // With a join link the place comes from the link, so don't show the placeholder 0.
+        let where_text = if join_link.is_empty() {
+            format!("in place {place_id}")
+        } else {
+            "from the join link".to_string()
+        };
         let delay = Duration::from_millis(self.settings.launch_delay_ms);
         let helper_path = PathBuf::from(&self.helper_path);
         let count = targets.len();
@@ -1129,7 +1135,7 @@ impl App {
                     Err(e) => failed.push(format!("{name}: {e}")),
                 }
             }
-            let mut message = format!("Launched {launched} of {count} in place {place_id}.");
+            let mut message = format!("Launched {launched} of {count} {where_text}.");
             if cpu_share && launched > 0 {
                 message.push_str(" CPU sharing applies in about 20 seconds.");
             }
@@ -1171,7 +1177,7 @@ impl App {
         });
 
         self.pending_launch = Some(rx);
-        self.status = format!("Launching {count} account(s) in place {place_id}...");
+        self.status = format!("Launching {count} account(s) {where_text}...");
     }
 
     /// Loads saved headshots and downloads any that are missing. Returns true while some are still missing.
