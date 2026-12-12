@@ -1066,6 +1066,7 @@ impl App {
         } else {
             "from the join link".to_string()
         };
+        let where_status = where_text.clone();
         let delay = Duration::from_millis(self.settings.launch_delay_ms);
         let helper_path = PathBuf::from(&self.helper_path);
         let count = targets.len();
@@ -1177,7 +1178,7 @@ impl App {
         });
 
         self.pending_launch = Some(rx);
-        self.status = format!("Launching {count} account(s) {where_text}...");
+        self.status = format!("Launching {count} account(s) {where_status}...");
     }
 
     /// Loads saved headshots and downloads any that are missing. Returns true while some are still missing.
